@@ -1,13 +1,14 @@
 
 # ==========================================
-# ASSIGNMENT 20 - TASK 6
-# STREAMLIT MOVIE RECOMMENDATION APP
+# CONTENT-BASED MOVIE RECOMMENDATION SYSTEM
+# STREAMLIT APPLICATION
 # ==========================================
 
 import streamlit as st
 import pandas as pd
 import pickle
-import os
+
+from sklearn.metrics.pairwise import cosine_similarity
 
 # 1. Page Configuration
 st.set_page_config(
@@ -16,19 +17,25 @@ st.set_page_config(
     layout="centered"
 )
 
-# 2. Load Dataset and Similarity Matrix
-@st.cache_data
+# 2. Load Dataset and TF-IDF Vectorizer
+@st.cache_resource
 def load_data():
 
     df = pd.read_csv("preprocessed_movies.csv")
+    df = df.reset_index(drop=True)
 
-    with open("models/similarity_matrix.pkl", "rb") as file:
-        similarity_matrix = pickle.load(file)
+    with open("models/tfidf_vectorizer.pkl", "rb") as file:
+        tfidf = pickle.load(file)
 
-    return df, similarity_matrix
+    # Recreate TF-IDF vectors from cleaned text
+    tfidf_matrix = tfidf.transform(
+        df["clean_text"].fillna("")
+    )
+
+    return df, tfidf_matrix
 
 
-df, similarity_matrix = load_data()
+df, tfidf_matrix = load_data()
 
 # 3. Recommendation Function
 def recommend(item_name, top_n=5):
@@ -42,33 +49,33 @@ def recommend(item_name, top_n=5):
 
     movie_index = movie_indices[0]
 
-    similarity_scores = list(
-        enumerate(similarity_matrix[movie_index])
-    )
+    # Calculate similarity only for the selected movie
+    similarity_scores = cosine_similarity(
+        tfidf_matrix[movie_index],
+        tfidf_matrix
+    ).flatten()
 
-    similarity_scores = sorted(
-        similarity_scores,
-        key=lambda x: x[1],
-        reverse=True
-    )
+    # Sort movie indices by similarity
+    similar_indices = similarity_scores.argsort()[::-1]
 
-    similarity_scores = [
-        item for item in similarity_scores
-        if item[0] != movie_index
+    # Exclude selected movie itself
+    similar_indices = [
+        index for index in similar_indices
+        if index != movie_index
     ]
 
-    top_movies = similarity_scores[:top_n]
+    # Select top N movies
+    top_indices = similar_indices[:top_n]
 
-    recommendations = []
+    recommendations = pd.DataFrame({
+        "Movie": df.iloc[top_indices]["title"].values,
+        "Similarity Score": [
+            round(float(similarity_scores[index]), 4)
+            for index in top_indices
+        ]
+    })
 
-    for index, score in top_movies:
-
-        recommendations.append({
-            "Movie": df.iloc[index]["title"],
-            "Similarity Score": round(float(score), 4)
-        })
-
-    return pd.DataFrame(recommendations)
+    return recommendations
 
 
 # 4. Application UI
@@ -76,7 +83,7 @@ st.title("🎬 Movie Recommendation System")
 
 st.write(
     "Discover movies similar to your favorite movie "
-    "using Content-Based Filtering and TF-IDF."
+    "using TF-IDF and Content-Based Filtering."
 )
 
 st.divider()
@@ -94,10 +101,7 @@ selected_movie = st.selectbox(
 # 6. Recommendation Button
 if st.button("Get Recommendations", type="primary"):
 
-    recommendations = recommend(
-        selected_movie,
-        top_n=5
-    )
+    recommendations = recommend(selected_movie, top_n=5)
 
     st.subheader("Recommended Movies")
 
@@ -119,5 +123,5 @@ if st.button("Get Recommendations", type="primary"):
 st.divider()
 
 st.caption(
-    "Built with Python, Pandas, Scikit-learn and Streamlit."
+    "Built using Python, Pandas, Scikit-learn and Streamlit."
 )
